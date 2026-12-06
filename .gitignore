@@ -1,0 +1,15 @@
+# Workspaces of build.sh inside this folder (the default is ~/sn_build_ws)
+workspace/
+sn_build_ws/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+*:Zone.Identifier

@@ -1,0 +1,24 @@
+# Repositories of the SmartNeedle system, for vcstool (vcs import). build.sh uses this file.
+# Paths are relative to the workspace: ROS 2 packages under src/ (built with colcon),
+# 3D Slicer modules under slicer/ (Python modules: loaded by Slicer, nothing to build).
+repositories:
+  src/FBGS-ROS2-pipeline:
+    type: git
+    url: https://github.com/franklinwk/FBGS-ROS2-pipeline.git
+    version: main
+  src/ros2_smart_template_cpp:
+    type: git
+    url: https://github.com/franklinwk/ros2_smart_template_cpp.git
+    version: main
+  src/ros2_trajcontrol_cpp:
+    type: git
+    url: https://github.com/franklinwk/ros2_trajcontrol_cpp.git
+    version: main
+  slicer/SmartNeedleROS2-3DSlicer:
+    type: git
+    url: https://github.com/franklinwk/SmartNeedleROS2-3DSlicer.git
+    version: master
+  slicer/ZFrameRegistration-ProstateTemplateBiopsy:
+    type: git
+    url: https://github.com/SmartNeedle/ZFrameRegistration-ProstateTemplateBiopsy.git
+    version: master
