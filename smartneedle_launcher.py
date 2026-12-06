@@ -33,8 +33,8 @@ MOCK_TOOLS_DIR = "src/FBGS-ROS2-pipeline/ros2_fbg_shape_pipeline_cpp/tools"  # i
 NEEDLE_TYPES = ["smartneedle", "default", "stylet", "biopsygun"]
 ZFRAME_CONFIGS = ["new", "default", "test", "old"]
 RECONSTRUCTION_MODES = ["spatial", "legacy"]
-MOCK_REACTIVE = "Reactive: bends as the needle is inserted (mock_fbg_stream_server_reactive.py)"
-MOCK_PATTERN = "Repeating pattern (mock_fbg_stream_server.py)"
+MOCK_REACTIVE = "Reactive: bends as it is inserted"   # mock_fbg_stream_server_reactive.py
+MOCK_PATTERN = "Repeating pattern"                    # mock_fbg_stream_server.py
 
 STOP_SIGNALS = [(signal.SIGINT, 10.0), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)]  # signal, then wait [s]
 LOG_LINES = 5000
@@ -199,6 +199,8 @@ class LauncherWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------ Simulated FBG needle
     self.mockTypeBox = self.comboBox([MOCK_REACTIVE, MOCK_PATTERN], "mock/type")
+    self.mockTypeBox.setToolTip("Reactive: mock_fbg_stream_server_reactive.py, a needle in tissue that bends from the "
+                                "skin entry as the robot inserts it. Repeating pattern: mock_fbg_stream_server.py.")
     self.bendingBox = self.doubleSpinBox("mock/curvature_per_m", 1.0, 0.0, 20.0, 0.1, " 1/m",
                                          "Bending strength: curvature of the needle's path in the tissue "
                                          "(--curvature-per-m). 1.0: about 1.4 mm at 60 mm in the tissue; 0: straight")
@@ -249,10 +251,16 @@ class LauncherWindow(QtWidgets.QMainWindow):
                       startText="Build", allowStartAll=False)
     controlsLayout.addStretch(1)
 
-    self.resize(760, 980)
+    scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+    self.splitter = splitter
+    self.resize(820, 1100)
+    splitter.setSizes([controls.sizeHint().height(), 300])  # the controls whole, the logs below
     geometry = self.settings.value("window/geometry")
     if geometry is not None:
       self.restoreGeometry(geometry)
+    splitterState = self.settings.value("window/splitter")
+    if splitterState is not None:
+      splitter.restoreState(splitterState)
     self.updateOptions()
 
   # ------------------------------------------------------------------ UI helpers
@@ -506,6 +514,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 100)
         time.sleep(0.05)
     self.settings.setValue("window/geometry", self.saveGeometry())
+    self.settings.setValue("window/splitter", self.splitter.saveState())
     event.accept()
 
 

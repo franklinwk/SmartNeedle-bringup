@@ -38,6 +38,34 @@ kept. `./build.sh --help` lists all options.
 
 ## Run
 
+### SmartNeedle Launcher
+
+```bash
+./smartneedle_launcher.py
+```
+
+A window (PyQt5: `sudo apt install python3-pyqt5`) that starts and stops each part of the system,
+with its options, and shows each part's output in its own tab:
+
+| Part | Runs | Options |
+|---|---|---|
+| 3D Slicer (SlicerROS2) | `ros2 run slicer_ros2_module slicer`, with the SmartNeedle Slicer modules | |
+| SmartTemplate Robot | `smart_template_cpp robot.launch.py` | needle type (smartneedle), Z-frame config (new), simulated hardware, robot GUI |
+| Simulated FBG Needle | `mock_fbg_stream_server_reactive.py` or `mock_fbg_stream_server.py` | stream, bending strength (reactive) |
+| FBG Shape Pipeline | `fbg_shape_pipeline_cpp fbg_shape_pipeline.launch.py` | interrogator address and port, reconstruction mode |
+| Trajectory Control | `trajcontrol_cpp trajcontrol.launch.py` | insertion step |
+
+- **Start All** starts every part; uncheck *Simulated FBG Needle* to use the real needle. **Stop**
+  sends Ctrl+C to all of a part's processes (then stronger signals if needed).
+- **Settings**: the workspace (`~/sn_build_ws`), the SlicerROS2 install folder
+  (`~/slicer_ros2/slicer_ros2_module/install`) and the ROS domain ID for every part. **Build** runs
+  `build.sh` on the workspace.
+- With the simulated needle, set *Reconstruction* to `legacy`: it reproduces the simulated shape
+  exactly (`spatial` is a model fitted to the real needle).
+- The options are remembered for the next time.
+
+### In a terminal
+
 Set up each terminal with:
 
 ```bash
