@@ -16,6 +16,12 @@ ROS_SETUP="/opt/ros/jazzy/setup.bash"
 # are not needed (e.g. ros2_smartneedle_adapter, the OpenIGTLink bridge of FBGS-ROS2-pipeline).
 ROS_PACKAGES=(smart_template_cpp fbg_shape_pipeline_cpp trajcontrol_cpp)
 
+# Dependencies that the packages declare but do not use, and that rosdep cannot install:
+#   warehouse_ros_mongo  smart_template_moveit_config: MoveIt's MongoDB storage, not released for Jazzy
+#   urdfpy               smart_template_cpp: not used, and no rosdep key
+#   srv_msgs             smart_template_interfaces: no such package
+ROSDEP_SKIP_KEYS="warehouse_ros_mongo urdfpy srv_msgs"
+
 # 3D Slicer module folders, relative to the workspace
 SLICER_MODULE_PATHS=(
   slicer/SmartNeedleROS2-3DSlicer/SmartNeedleROS2
@@ -91,7 +97,7 @@ if [[ $INSTALL_DEPS -eq 1 ]]; then
   mapfile -t PACKAGE_PATHS < <(colcon list --base-paths src --packages-up-to "${ROS_PACKAGES[@]}" --paths-only)
   [[ -d /etc/ros/rosdep/sources.list.d ]] || sudo rosdep init
   rosdep update --rosdistro jazzy
-  rosdep install --from-paths "${PACKAGE_PATHS[@]}" --ignore-src --rosdistro jazzy -y
+  rosdep install --from-paths "${PACKAGE_PATHS[@]}" --ignore-src --rosdistro jazzy -y --skip-keys "$ROSDEP_SKIP_KEYS"
 fi
 
 # ------------------------------------------------------------------ Build

@@ -57,6 +57,8 @@ with its options, and shows each part's output in its own tab:
 
 - **Start All** starts every part; uncheck *Simulated FBG Needle* to use the real needle. **Stop**
   sends Ctrl+C to all of a part's processes (then stronger signals if needed).
+- 3D Slicer is only launched: close it from its own window. Stop All leaves it open, and so does
+  closing the launcher. Its output is also in `~/.cache/smartneedle_launcher/slicer.log`.
 - **Settings**: the workspace (`~/sn_build_ws`), the SlicerROS2 install folder
   (`~/slicer_ros2/slicer_ros2_module/install`) and the ROS domain ID for every part. **Build** runs
   `build.sh` on the workspace.

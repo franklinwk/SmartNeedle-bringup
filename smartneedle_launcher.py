@@ -36,23 +36,34 @@ RECONSTRUCTION_MODES = ["spatial", "legacy"]
 MOCK_REACTIVE = "Reactive: bends as it is inserted"   # mock_fbg_stream_server_reactive.py
 MOCK_PATTERN = "Repeating pattern"                    # mock_fbg_stream_server.py
 
+SLICER_LOG_FILE = os.path.expanduser("~/.cache/smartneedle_launcher/slicer.log")
 STOP_SIGNALS = [(signal.SIGINT, 10.0), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)]  # signal, then wait [s]
 LOG_LINES = 5000
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-STATUS_COLORS = {"Stopped": "#808080", "Running": "#4CAF50", "Stopping…": "#F0A030", "Failed": "#E05050"}
+STATUS_COLORS = {"Stopped": "#808080", "Running": "#4CAF50", "Stopping…": "#F0A030", "Failed": "#E05050",
+                 "Error": "#E05050"}
+# ros2 launch reports a node that crashed while the rest of the launch keeps running
+NODE_DIED = re.compile(r"\[ERROR\] \[[^\]]+\]: process has died")
 
 
 class Component(QtCore.QObject):
-  """One part of the system: a shell command in its own process group, with its output."""
+  """One part of the system: a shell command in its own process group, with its output.
+
+  A detached part (3D Slicer) is only launched: the user closes it, and it keeps running when the
+  launcher closes. Its output goes to logFile, which the launcher reads, instead of a pipe that
+  would break when the launcher closes."""
 
   changed = QtCore.pyqtSignal()
   output = QtCore.pyqtSignal(str)
 
-  def __init__(self, name, parent=None):
+  def __init__(self, name, parent=None, logFile=None):
     super().__init__(parent)
     self.name = name
+    self.logFile = logFile
+    self.detached = logFile is not None
     self.process = None
     self.notifier = None
+    self.logReader = None
     self.status = "Stopped"
     self.stopRequested = False
     self.stopSteps = []
@@ -70,11 +81,19 @@ class Component(QtCore.QObject):
       return
     self.output.emit(f"\n$ {script}\n")
     # start_new_session: a process group of its own, so that Stop reaches all of its processes
-    self.process = subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, env=environment, start_new_session=True)
-    os.set_blocking(self.process.stdout.fileno(), False)
-    self.notifier = QtCore.QSocketNotifier(self.process.stdout.fileno(), QtCore.QSocketNotifier.Read, self)
-    self.notifier.activated.connect(self.readOutput)
+    # (and a detached part is not stopped with the launcher)
+    if self.detached:
+      os.makedirs(os.path.dirname(self.logFile), exist_ok=True)
+      with open(self.logFile, "wb") as output:
+        self.process = subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=output,
+                                        stderr=subprocess.STDOUT, env=environment, start_new_session=True)
+      self.logReader = open(self.logFile, "rb")
+    else:
+      self.process = subprocess.Popen(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, env=environment, start_new_session=True)
+      os.set_blocking(self.process.stdout.fileno(), False)
+      self.notifier = QtCore.QSocketNotifier(self.process.stdout.fileno(), QtCore.QSocketNotifier.Read, self)
+      self.notifier.activated.connect(self.readOutput)
     self.stopRequested = False
     self.setStatus("Running")
     self.pollTimer.start()
@@ -99,39 +118,54 @@ class Component(QtCore.QObject):
     self.stopDeadline = time.monotonic() + wait
 
   def readOutput(self):
-    try:
-      data = os.read(self.process.stdout.fileno(), 65536)
-    except (BlockingIOError, InterruptedError):
-      return
-    except OSError:
-      data = b""
-    if not data:
-      self.notifier.setEnabled(False)  # end of output; poll() notices the exit
-      return
-    self.output.emit(ANSI_ESCAPE.sub("", data.decode(errors="replace")))
+    if self.logReader is not None:
+      data = self.logReader.read()  # what the detached part wrote since the last read
+      if not data:
+        return
+    else:
+      try:
+        data = os.read(self.process.stdout.fileno(), 65536)
+      except (BlockingIOError, InterruptedError):
+        return
+      except OSError:
+        data = b""
+      if not data:
+        self.notifier.setEnabled(False)  # end of output; poll() notices the exit
+        return
+    text = ANSI_ESCAPE.sub("", data.decode(errors="replace"))
+    self.output.emit(text)
+    if not self.stopRequested and self.status == "Running" and NODE_DIED.search(text):
+      self.setStatus("Error")  # still running, without the node that died: see the log
 
   def poll(self):
     if self.process is None:
       return
     code = self.process.poll()
+    if self.logReader is not None:
+      self.readOutput()
     if code is None:
       if self.stopRequested and time.monotonic() > self.stopDeadline:
         self.nextStopSignal()
       return
     # Exited: read what is left, then clean up. Other processes of its group may still run
     # (e.g. after the main one crashed): stop them too.
-    if self.notifier.isEnabled():
+    if self.notifier is not None and self.notifier.isEnabled():
       self.readOutput()
     try:
       os.killpg(self.process.pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
       pass
-    self.notifier.setEnabled(False)
-    self.process.stdout.close()
+    if self.notifier is not None:
+      self.notifier.setEnabled(False)
+      self.process.stdout.close()
+    if self.logReader is not None:
+      self.logReader.close()
     self.process = None
     self.notifier = None
+    self.logReader = None
     self.pollTimer.stop()
-    failed = not self.stopRequested and code != 0
+    # A launch whose node died can still exit with 0 (e.g. SlicerROS2's, when Slicer crashes)
+    failed = not self.stopRequested and (code != 0 or self.status == "Error")
     self.output.emit(f"\n[launcher] Exited with code {code}\n")
     self.setStatus("Failed" if failed else "Stopped")
 
@@ -184,7 +218,9 @@ class LauncherWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------ 3D Slicer
     self.addComponent(controlsLayout, "slicer", "3D Slicer (SlicerROS2)", [],
-                      "3D Slicer with SlicerROS2, SmartNeedleROS2 and ZFrameRegistrationScripted")
+                      "3D Slicer with SlicerROS2, SmartNeedleROS2 and ZFrameRegistrationScripted. "
+                      "Close it from its own window: it stays open when the launcher closes.",
+                      startText="Launch", logFile=SLICER_LOG_FILE)
 
     # ------------------------------------------------------------------ Robot
     self.needleTypeBox = self.comboBox(NEEDLE_TYPES, "robot/needle_type")
@@ -201,7 +237,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
     self.mockTypeBox = self.comboBox([MOCK_REACTIVE, MOCK_PATTERN], "mock/type")
     self.mockTypeBox.setToolTip("Reactive: mock_fbg_stream_server_reactive.py, a needle in tissue that bends from the "
                                 "skin entry as the robot inserts it. Repeating pattern: mock_fbg_stream_server.py.")
-    self.bendingBox = self.doubleSpinBox("mock/curvature_per_m", 1.0, 0.0, 20.0, 0.1, " 1/m",
+    self.bendingBox = self.doubleSpinBox("mock/curvature_per_m", 3, 0.0, 20.0, 0.1, " 1/m",
                                          "Bending strength: curvature of the needle's path in the tissue "
                                          "(--curvature-per-m). 1.0: about 1.4 mm at 60 mm in the tissue; 0: straight")
     self.mockTypeBox.currentIndexChanged.connect(self.updateOptions)
@@ -327,8 +363,8 @@ class LauncherWindow(QtWidgets.QMainWindow):
       edit.setText(folder)
 
   def addComponent(self, layout, name, title, options, description, checkableKey=None, startText="Start",
-                   allowStartAll=True):
-    component = Component(title, self)
+                   allowStartAll=True, logFile=None):
+    component = Component(title, self, logFile)
     component.allowStartAll = allowStartAll
     component.startText = startText
     self.components[name] = component
@@ -391,8 +427,12 @@ class LauncherWindow(QtWidgets.QMainWindow):
     for name, component in self.components.items():
       box, startButton, status, optionWidgets = self.componentWidgets[name]
       enabled = not box.isCheckable() or box.isChecked()
-      startButton.setText("Stop" if component.running else component.startText)
-      startButton.setEnabled((enabled or component.running) and component.status != "Stopping…")
+      if component.detached:
+        startButton.setText(component.startText)  # launch only: closed from its own window
+        startButton.setEnabled(not component.running)
+      else:
+        startButton.setText("Stop" if component.running else component.startText)
+        startButton.setEnabled((enabled or component.running) and component.status != "Stopping…")
       status.setText(component.status)
       status.setStyleSheet(f"color: {STATUS_COLORS[component.status]}; font-weight: bold")
       for widget in optionWidgets:
@@ -404,7 +444,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
           box.setChecked(self.settings.value("mock/enabled", True, type=bool))
       anyRunning = anyRunning or component.running
     self.bendingBox.setEnabled(self.mockTypeBox.currentText() == MOCK_REACTIVE and not self.components["mock"].running)
-    self.stopAllButton.setEnabled(anyRunning)
+    self.stopAllButton.setEnabled(any(c.running and not c.detached for c in self.components.values()))
     # Workspace and ROS domain apply to every part: keep them while anything runs
     for widget in (self.workspaceBox, self.slicerRos2Box, self.domainIdBox):
       widget.setEnabled(not anyRunning)
@@ -453,7 +493,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
               f"reconstruction_mode:={q(self.reconstructionBox.currentText())}")
     if name == "trajcontrol":
       return (f"{source} && exec ros2 launch trajcontrol_cpp trajcontrol.launch.py "
-              f"insertion_step:={self.insertionStepBox.value():g}")
+              f"insertion_step:={self.insertionStepBox.value():.2f}")  # with a decimal point: a float parameter
     raise ValueError(f"Unknown part {name}")
 
   def environment(self):
@@ -484,7 +524,8 @@ class LauncherWindow(QtWidgets.QMainWindow):
   def toggleComponent(self, name):
     component = self.components[name]
     if component.running:
-      component.stop()
+      if not component.detached:
+        component.stop()
     else:
       self.logTabs.setCurrentWidget(self.logs[name])
       self.startComponent(name)
@@ -497,11 +538,13 @@ class LauncherWindow(QtWidgets.QMainWindow):
           return
 
   def stopAll(self):
+    # Not the detached parts (3D Slicer): they are closed from their own window
     for component in self.components.values():
-      component.stop()
+      if not component.detached:
+        component.stop()
 
   def closeEvent(self, event):
-    running = [component.name for component in self.components.values() if component.running]
+    running = [component.name for component in self.components.values() if component.running and not component.detached]
     if running:
       answer = QtWidgets.QMessageBox.question(
         self, "SmartNeedle Launcher", "Stop these and quit?\n\n" + "\n".join(running))
@@ -510,7 +553,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
         return
       self.stopAll()
       deadline = time.monotonic() + sum(wait for _, wait in STOP_SIGNALS) + 1.0
-      while any(component.running for component in self.components.values()) and time.monotonic() < deadline:
+      while any(c.running and not c.detached for c in self.components.values()) and time.monotonic() < deadline:
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.AllEvents, 100)
         time.sleep(0.05)
     self.settings.setValue("window/geometry", self.saveGeometry())
