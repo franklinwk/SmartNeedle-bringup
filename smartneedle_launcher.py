@@ -180,7 +180,8 @@ class LauncherWindow(QtWidgets.QMainWindow):
     self.setWindowTitle("SmartNeedle Launcher")
     self.settings = QtCore.QSettings("SmartNeedle", "SmartNeedleLauncher")
     self.components = {}
-    self.componentWidgets = {}  # name -> (start button, status label, option widgets)
+    self.componentWidgets = {}  # name -> (group box, start button, status label, option widgets)
+    self.checkableKeys = {}     # name -> settings key of the group's check box, or None
     self.logs = {}
 
     central = QtWidgets.QWidget()
@@ -244,7 +245,9 @@ class LauncherWindow(QtWidgets.QMainWindow):
     self.addComponent(controlsLayout, "mock", "Simulated FBG Needle",
                       [("Stream:", self.mockTypeBox), ("Bending:", self.bendingBox)],
                       "Stands in for the FBG interrogator, on the port of the FBG shape pipeline. "
-                      "Uncheck to use the real needle.", checkableKey="mock/enabled")
+                      "With the real needle, do not start it: uncheck it so that Start All skips it, "
+                      "and set the interrogator's address and port in FBG Shape Pipeline.",
+                      checkableKey="mock/enabled")
 
     # ------------------------------------------------------------------ FBG shape pipeline
     self.tcpHostBox = self.lineEdit("pipeline/tcp_host", "127.0.0.1",
@@ -412,6 +415,7 @@ class LauncherWindow(QtWidgets.QMainWindow):
     component.output.connect(lambda text: self.appendLog(log, text))
     component.changed.connect(self.updateOptions)
     self.componentWidgets[name] = (box, startButton, status, optionWidgets)
+    self.checkableKeys[name] = checkableKey
 
   def appendLog(self, log, text):
     scrollBar = log.verticalScrollBar()
@@ -426,6 +430,15 @@ class LauncherWindow(QtWidgets.QMainWindow):
     anyRunning = False
     for name, component in self.components.items():
       box, startButton, status, optionWidgets = self.componentWidgets[name]
+      checkableKey = self.checkableKeys[name]
+      # The group's check box would also disable the Stop button: hide it while running. Without
+      # signals, so that showing it again (which checks it) does not overwrite the saved choice.
+      if checkableKey and box.isCheckable() == component.running:
+        box.blockSignals(True)
+        box.setCheckable(not component.running)
+        if not component.running:
+          box.setChecked(self.settings.value(checkableKey, True, type=bool))
+        box.blockSignals(False)
       enabled = not box.isCheckable() or box.isChecked()
       if component.detached:
         startButton.setText(component.startText)  # launch only: closed from its own window
@@ -437,11 +450,6 @@ class LauncherWindow(QtWidgets.QMainWindow):
       status.setStyleSheet(f"color: {STATUS_COLORS[component.status]}; font-weight: bold")
       for widget in optionWidgets:
         widget.setEnabled(not component.running)  # options apply at the next start
-      # The group's check box would also disable the Stop button: keep it while running
-      if box.isCheckable():
-        box.setCheckable(not component.running)
-        if not component.running:
-          box.setChecked(self.settings.value("mock/enabled", True, type=bool))
       anyRunning = anyRunning or component.running
     self.bendingBox.setEnabled(self.mockTypeBox.currentText() == MOCK_REACTIVE and not self.components["mock"].running)
     self.stopAllButton.setEnabled(any(c.running and not c.detached for c in self.components.values()))
